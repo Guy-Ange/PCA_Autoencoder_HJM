@@ -1,6 +1,5 @@
-# -*- coding: utf-8 -*-
 """
-Projet ACT109 - Modélisation des Taux d'Intérêt (Vasicek& HJM)
+Projet ACT109 - Modélisation des Taux d'Intérêt (Vasicek & HJM)
 Auteur : Guy Ange GROGUHE
 
 Ce script analyse une base de données de structure par terme des taux d'intérêt.
@@ -14,13 +13,14 @@ Il implémente :
 """
 
 # =============================================================================
-# 0. BIBLIOTHEQUES UTILES
+# 0. MES PACKAGES POUR LE PROJET
 # =============================================================================
-
+import os
+import glob
 import pandas as pd
 import numpy as np
-from sklearn.decomposition import PCA
-from sklearn.linear_model import LinearRegression
+import scipy.optimize as opt
+from sklearn.decomposition import PCA as algoPCA
 import matplotlib.pyplot as plt
 
 import tensorflow as tf
@@ -33,95 +33,53 @@ from keras.optimizers import Adam
 # =============================================================================
 # 1. FONCTION TELECHARGEMENT ET VISUALISATION DES DONNEES
 # =============================================================================
+class TelechargerCourbeTaux():
+    """ Cette classe permet de telecharger toutes les données de chaque maturité et les concatène dans une 
+     dataframe unique  """
+    def __init__(self, dossier_source="data"):
+        self.dossier = dossier_source
+        self.echeances = ["1M", "3M", "6M", "1Y", "2Y", "5Y", "10Y", "30Y"]
 
-def lire_donnees():
-    
-
-# Définition des séries de taux d'intérêt du Trésor américain (US Treasury Yields).
-# Ce dictionnaire mappe le label souhaité (clé, ex: "1Y") au code de série FRED (valeur, ex: "DGS1").
-    maturities = {
-        "1M": "DGS1MO", # Taux à 1 mois
-        "3M": "DGS3MO", # Taux à 3 mois
-        "6M": "DGS6MO", # Taux à 6 mois
-        "1Y": "DGS1",   # Taux à 1 an
-        "2Y": "DGS2",   # Taux à 2 ans
-        "5Y": "DGS5",   # Taux à 5 ans
-        "10Y": "DGS10", # Taux à 10 ans
-        "30Y": "DGS30"  # Taux à 30 ans
-    }
-
-    curve = pd.DataFrame() # Initialisation d'un DataFrame vide qui servira à stocker et à fusionner toutes les séries téléchargées.
-
-    # Boucle principale pour itérer sur chaque maturité définie dans le dictionnaire 'maturities'.
-    # 'label' prendra les valeurs comme "1M", "3M", etc.
-    # 'code' prendra les valeurs comme "DGS1MO", "DGS3MO", etc.
-    for label, code in maturities.items():
-        # Construction de l'URL de téléchargement direct pour le fichier CSV de la série FRED correspondante.
-        # On utilise une f-string pour insérer dynamiquement le code de la série.
-        url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={code}" 
+    def generer_donnees(self, date_debut="2021-01-01"):
+       
+        # On cherche les fichiers csv dans le dossier data
+        fichiers_trouves = glob.glob(os.path.join(self.dossier, "*.csv"))
         
-        # Lecture du fichier CSV directement depuis l'URL et création d'un DataFrame temporaire (df).
-        df = pd.read_csv(url,skiprows=10, na_values='.') 
-        
-        # Renommage des colonnes du DataFrame temporaire.
-        # La première colonne (date) est nommée "date", la seconde (valeur du taux) est nommée selon le 'label' (ex: "1Y").
-        df.columns = ["date", label]
-        
-        # Conversion de la colonne "date" en format datetime de Pandas pour assurer un bon traitement temporel.
-        df["date"] = pd.to_datetime(df["date"])
-        
-        # Définition de la colonne "date" comme index du DataFrame.
-        # Ceci est crucial pour permettre la fusion basée sur les dates.
-        df.set_index("date", inplace=True) 
-        
-        # Fusion du DataFrame temporaire (df) avec le DataFrame principal (curve).
-        # 'how="outer"' garantit que toutes les dates de la nouvelle série sont conservées,
-        # créant des NaN pour les dates manquantes dans d'autres séries, assurant l'alignement temporel correct.
-        curve = curve.join(df, how="outer") 
+        collecte_series = []
 
-    curve = curve / 100 # les données etant en %, on les transforme en DECIMALE
-
-    curve = curve.loc["2021-01-01":] # on prend les données après la crise du COVID
-
-    #---------Visualisation des taux-----------------------------------------
-
-    curve.plot(title="Courbe des taux US post-COVID")
-    plt.ylabel("Taux (Decimal)")
-    plt.show()
-
-    return curve
-
-
-
-# =============================================================================
-# 2. FONCTIONS UTILITAIRES & PRÉPARATION
-# =============================================================================
-
-def nettoyer_donnees(df):
-    """
-    Prépare le DataFrame pour l'analyse.
-    - Vérifie que l'index est bien temporel.
-    - Trie par date.
-    - Gère les valeurs manquantes (interpolation linéaire).
-    """
-    df_clean = df.copy()
-    
-    # Conversion de l'index en datetime si ce n'est pas déjà le cas
-    if not isinstance(df_clean.index, pd.DatetimeIndex):
-        try:
-            # On suppose que la date est dans l'index ou la première colonne
-            df_clean.index = pd.to_datetime(df_clean.index)
-        except Exception:
-            pass # Si échec, on continue (peut-être déjà indexé)
+        for chemin in fichiers_trouves:
             
-    df_clean = df_clean.sort_index()
-    
-    # Interpolation pour combler les trous éventuels dans les données de marché
-    df_clean = df_clean.interpolate(method='linear', limit_direction='both')
+            identifiant = os.path.basename(chemin).split('.')[0] # On recupere que le nom du fichier sans l'extension
+            
+            # On lit localement le fichier 
+            df_unitaire = pd.read_csv(chemin, index_col=0, parse_dates=True, na_values='.')
+            
+            # On choisit le bon nom pour la colonne
+            df_unitaire.columns = [identifiant]
+            collecte_series.append(df_unitaire)
 
-    df_clean = df_clean.dropna(how="any") # on supprime les degats eventuelles de l'interpolation
-    
-    return df_clean
+        # On fusionne toutes les données de chaque maturités
+        nappe_brute = pd.concat(collecte_series, axis=1)
+
+        # --- RÉORGANISATION ET NETTOYAGE ---
+        
+        # 1. On met les echéances par ordre croissant 
+        cols_finales = [t for t in self.echeances if t in nappe_brute.columns]
+        nappe_ordonnee = nappe_brute[cols_finales]
+
+        # 2. Mise à l'échelle et nettoyage des lignes vides 
+        nappe_propre = (nappe_ordonnee / 100).dropna(how='all')
+
+        # 3. On choisit le debut de la periode à analyser
+        return nappe_propre.loc[date_debut:].sort_index()
+
+    def visualiser_courbe(self, df):
+        """ On visualise l'evolution graphique des taux US"""
+        df.plot(figsize=(12, 6), title="Courbe des taux US par maturités (Post-COVID)")
+        plt.xlabel("Date d'observation")
+        plt.ylabel("Taux d'intérêt(Décimal)")
+        plt.grid(True, alpha=0.3)
+        plt.show()
 
 def calculer_variations(df):
     """
@@ -132,60 +90,62 @@ def calculer_variations(df):
 
 
 # =============================================================================
-# 3. MODELE VASICEK (Calibration par Régression)
+# 3. Calibration par Régression du modele VASICEK
 # =============================================================================
 
-def calibrer_vasicek(serie_taux_court, dt=1/252):
-    """
-    Calibre le modèle de Vasicek : dr = k(theta - r)dt + sigma*dW
-    Via une régression linéaire discrète : r(t+1) - r(t) = alpha + beta*r(t) + epsilon
-    
-    Paramètres :
-        serie_taux_court : pd.Series des taux courts (ex: maturité 1 an)
-        dt : pas de temps (1/252 pour données journalières)
-    """
-    X = serie_taux_court.values[:-1].reshape(-1, 1) # r(t)
-    Y = np.diff(serie_taux_court.values)            # r(t+1) - r(t)
-    
-    reg = LinearRegression().fit(X, Y)
-    
-    beta = reg.coef_[0]
-    alpha = reg.intercept_
-    resid = Y - reg.predict(X)
-    
-    # Identification des paramètres actuariels
-    # beta = -k * dt  => k = -beta / dt
-    # alpha = k * theta * dt => theta = alpha / (k * dt) = alpha / -beta
-    
-    k = -beta / dt
-    theta = -alpha / beta if abs(beta) > 1e-9 else 0
-    sigma = np.std(resid) / np.sqrt(dt)
-    
-    return {"k": k, "theta": theta, "sigma": sigma}
+class EstimateurVasicek():
+    """ On estime les parametres à partir des données."""
+
+    def __init__(self, data_series, dt=1/252):
+        self.r = data_series.values # taux US de maturité 1M
+        self.dt = dt                   # pas de temps
+        self.params = {}
+
+    def _log_likelihood(self, params):
+        # Les parametres qu'on doit estimer  : kappa (vitesse), theta (cible), sigma (volatilité)
+        kappa, theta, sigma = params
+        if sigma <= 0 or kappa <= 0: return 1e10
+        
+        n = len(self.r)
+        # Formules de transition pour la vraisemblance exacte
+        exp_k = np.exp(-kappa * self.dt)
+        mu = self.r[:-1] * exp_k + theta * (1 - exp_k)
+        variance = (sigma**2 / (2 * kappa)) * (1 - exp_k**2)
+        
+        # Calcul de la log-vraisemblance négative qui doit être optimiser
+        log_lik = -0.5 * (n - 1) * np.log(2 * np.pi * variance) - \
+                  np.sum((self.r[1:] - mu)**2) / (2 * variance)
+        return -log_lik
+
+    def compute(self):
+        # On initialise l'optimiseur
+        guess = [0.5, self.r.mean(), 0.05]
+        res = opt.minimize(self._log_likelihood, guess, method='Nelder-Mead')
+        
+        k, th, sig = res.x
+        self.params = {"kappa": k, "cible": th, "volatilite": sig}
+        return self.params  
 
 
 
 # =============================================================================
-# 4. MODELE HJM (Heath-Jarrow-Morton) & STATISTIQUES (PCA)
+# 4. EXTRACTION DE FACTEURS DE LA COURBE DE TAUX PAR PCA
 # =============================================================================
 
-def calibrer_hjm_pca(data_diff, n_components=3):
+def extraction_facteurs_pca(data_diff, n_components=3):
     """
     Implémentation Statistique : Analyse en Composantes Principales (ACP).
-    Extrait les facteurs principaux guidant la déformation de la courbe des taux.
-    
-    Retourne : l'objet PCA ajusté.
+    On recherche les facteurs determinant affectant la courbe des taux
     """
-    pca = PCA(n_components=n_components)
-    pca.fit(data_diff)
-    return pca
+    extraction_facteurs = algoPCA(n_components=n_components)
+    extraction_facteurs.fit(data_diff)
+    return extraction_facteurs
 
 def test_stabilite_temporelle(df):
     """
     Divise l'historique en deux parties pour tester la stabilité du modèle.
-    Compare le premier facteur principal (Niveau) entre les deux périodes.
-    
-    Retourne : Score de stabilité (Corrélation, entre -1 et 1).
+    Compare le premier facteur principal entre les deux périodes en mesurant 
+    leur produit scalaire(qui est en fait compris entre -1 et 1 )
     """
     # Coupure à 80% de l'historique pour simuler "l'année précédente" vs "maintenant"
     n = len(df)
@@ -202,25 +162,26 @@ def test_stabilite_temporelle(df):
         return 0.0
 
     # Calibration sur les deux périodes
-    pca_train = calibrer_hjm_pca(diff_train)
-    pca_full = calibrer_hjm_pca(diff_full)
+    pca_train = extraction_facteurs_pca(diff_train)
+    pca_full = extraction_facteurs_pca(diff_full)
     
-    # Comparaison du 1er vecteur propre (le facteur "Level")
+    # Comparaison du 1er vecteur propre 
+
     # On utilise le produit scalaire (dot product) des vecteurs unitaires
     v1 = pca_train.components_[0]
     v2 = pca_full.components_[0]
     
-    # Score proche de 1 (ou -1 car le signe est arbitraire en PCA) = Stable
+    # On a stabilité lorsque le score est proche de 1
     score = np.abs(np.dot(v1, v2))
     
     return score
 
 
 # =============================================================================
-# 5. MODELE HJM & DEEP LEARNING (Auto-Encodeur)
+# 5. EXTRACTION DE FACTEURS NON LINEAIRE PAR AUTOENCODER
 # =============================================================================
 
-def calibrer_hjm_autoencoder(data_levels, n_components=3, epochs=100, batch_size=32, test_size=0.2):
+def extraction_facteurs_autoencoder(data_levels, n_components=3, epochs=100, batch_size=32, test_size=0.2):
     """
     Implémentation Deep Learning : Auto-Encodeur (AE) sur les variations des taux.
     Évaluation de la généralisation sur un ensemble de test chronologique.
@@ -303,7 +264,7 @@ def calibrer_hjm_autoencoder(data_levels, n_components=3, epochs=100, batch_size
 # 6. FONCTION PRINCIPALE: ANALYSER
 # =============================================================================
 
-def analyser(df):
+def analyser():
     """
     Fonction principale requise.
     Analyse une base de données de taux d'intérêt (Yield Curve).
@@ -315,27 +276,33 @@ def analyser(df):
     """
     print("--- Démarrage de l'analyse Actuarielle ---")
     
-    # 1. ----------Nettoyage et Préparation--------------------------------------------
+    # 1. ----------Preparation des donnees--------------------------------------------
 
-    df_clean = nettoyer_donnees(df)
+    donnees  = TelechargerCourbeTaux(dossier_source='data')
+    df_clean = donnees.generer_donnees()
     data_diff = calculer_variations(df_clean)
 
     # 2.------Modèle Vasicek (sur la colonne de taux la plus courte)-----------------------
 
-    col_court = df_clean.columns[0] # On prend la première maturité disponible
+    col_court = df_clean.columns[0] # On calibre pour la courbe de maturité 1M
     try:
-        params = calibrer_vasicek(df_clean[col_court])
+        estimator = EstimateurVasicek(df_clean['1M']) # On instancie l'optimiseur
+
+        estimator.compute() # calcul des parametres
+
+        params = estimator.params # extraction des parametres
+
         print(f"\n[Vasicek] Calibration sur le taux court ({col_court}) :")
-        print(f"  - Vitesse retour moyenne (k) : {params['k']:.4f}")
-        print(f"  - Cible long terme (theta)   : {params['theta']:.2%}")
-        print(f"  - Volatilité (sigma)         : {params['sigma']:.2%}")
+        print(f"  - Vitesse retour moyenne (k) : {params['kappa']:.4f}")
+        print(f"  - Cible long terme (theta)   : {params['cible']:.2%}")
+        print(f"  - Volatilité (sigma)         : {params['volatilite']:.2%}")
     except Exception as e:
         print(f"\n[Vasicek] Erreur de calibration : {e}")
     
     # 3.----------Analyse HJM (PCA)----------------------------------------------------
 
     print(f"Données chargées : {df_clean.shape[0]} dates, {df_clean.shape[1]} maturités.")
-    pca = calibrer_hjm_pca(data_diff)
+    pca = extraction_facteurs_pca(data_diff)
     
     var_exp = pca.explained_variance_ratio_
     total_var = np.sum(var_exp) * 100
@@ -387,7 +354,7 @@ def analyser(df):
     # 4. ----------Modèle HJM (Auto-Encodeur, Approche Non-Linéaire)--------------------
     
     try:
-        rmse_test, var_capture_test, ae_factors, data_diff_scaled = calibrer_hjm_autoencoder(df_clean, n_components=3, epochs=100)
+        rmse_test, var_capture_test, ae_factors, data_diff_scaled = extraction_facteurs_autoencoder(df_clean, n_components=3, epochs=100)
         
         print("\n[HJM/Auto-encodeur] Calibration (Approche Deep Learning) :")
         print(f" - Erreur de Reconstruction (RMSE) sur TEST : {rmse_test:.6f}")
@@ -459,7 +426,7 @@ if __name__ == "__main__":
 
     # Ce bloc permet d'exécuter le script directement comme demandé.
 
-    df = lire_donnees()
+    
 
-    analyser(df)
+    analyser()
             
