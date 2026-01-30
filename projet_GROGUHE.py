@@ -10,7 +10,10 @@ Il implémente :
 4. Un test de stabilité temporelle des facteurs du modèle.
 5. Une analyse de la structure de donnée avec un auto-encodeur en comparaison avec PCA pour le modèle HJM.
 
+J'utilise des modeles canonique de la finance quantitative ce qui peut causer une similarité structurelle
+mais l'ensemble du raisonnement et du code est le mien
 """
+
 
 # =============================================================================
 # 0. MES PACKAGES POUR LE PROJET
@@ -20,7 +23,7 @@ import glob
 import pandas as pd
 import numpy as np
 import scipy.optimize as opt
-from sklearn.decomposition import PCA as algoPCA
+from sklearn.decomposition import PCA 
 import matplotlib.pyplot as plt
 
 import tensorflow as tf
@@ -29,11 +32,23 @@ from keras.layers import Input, Dense
 from keras.optimizers import Adam
 
 
+# =============================================================================
+# 1. FONCTION UTILITAIRES
+# =============================================================================
+
+def calculer_variations(df):
+    """
+    Calcule les variations absolues des taux : r(t+1) - r(t).
+    Nécessaire pour l'approche HJM (modélisation des chocs).
+    """
+    return df.diff().dropna() # faire la difference (ligne[i] - ligne[i-1]) et supprime NAN(1re ligne)
+
+
 
 # =============================================================================
-# 1. FONCTION TELECHARGEMENT ET VISUALISATION DES DONNEES
+# 2. FONCTION TELECHARGEMENT ET VISUALISATION DES DONNEES
 # =============================================================================
-class TelechargerCourbeTaux():
+class TelechargerCourbeTaux:
     """ Cette classe permet de telecharger toutes les données de chaque maturité et les concatène dans une 
      dataframe unique  """
     def __init__(self, dossier_source="data"):
@@ -65,10 +80,15 @@ class TelechargerCourbeTaux():
         
         # 1. On met les echéances par ordre croissant 
         cols_finales = [t for t in self.echeances if t in nappe_brute.columns]
-        nappe_ordonnee = nappe_brute[cols_finales]
+
+        nappe_ordonnee = nappe_brute[cols_finales] # en pourcentage
 
         # 2. Mise à l'échelle et nettoyage des lignes vides 
-        nappe_propre = (nappe_ordonnee / 100).dropna(how='all')
+
+        nappe_decimal = nappe_ordonnee/100  # en decimal
+        nappe_trie = nappe_decimal.sort_index()
+        nappe_interpoler = nappe_trie.interpolate(method='linear', limit_direction='both')
+        nappe_propre = nappe_interpoler.dropna(how='all')
 
         # 3. On choisit le debut de la periode à analyser
         return nappe_propre.loc[date_debut:].sort_index()
@@ -80,6 +100,10 @@ class TelechargerCourbeTaux():
         plt.ylabel("Taux d'intérêt(Décimal)")
         plt.grid(True, alpha=0.3)
         plt.show()
+
+# =============================================================================
+# 2. FONCTION UTILITAIRES
+# =============================================================================
 
 def calculer_variations(df):
     """
@@ -133,20 +157,13 @@ class EstimateurVasicek():
 # =============================================================================
 
 def extraction_facteurs_pca(data_diff, n_components=3):
-    """
-    Implémentation Statistique : Analyse en Composantes Principales (ACP).
-    On recherche les facteurs determinant affectant la courbe des taux
-    """
-    extraction_facteurs = algoPCA(n_components=n_components)
+   
+    extraction_facteurs = PCA(n_components=n_components)
     extraction_facteurs.fit(data_diff)
     return extraction_facteurs
 
 def test_stabilite_temporelle(df):
-    """
-    Divise l'historique en deux parties pour tester la stabilité du modèle.
-    Compare le premier facteur principal entre les deux périodes en mesurant 
-    leur produit scalaire(qui est en fait compris entre -1 et 1 )
-    """
+   
     # Coupure à 80% de l'historique pour simuler "l'année précédente" vs "maintenant"
     n = len(df)
     cut_idx = int(n * 0.8)
@@ -182,16 +199,12 @@ def test_stabilite_temporelle(df):
 # =============================================================================
 
 def extraction_facteurs_autoencoder(data_levels, n_components=3, epochs=100, batch_size=32, test_size=0.2):
-    """
-    Implémentation Deep Learning : Auto-Encodeur (AE) sur les variations des taux.
-    Évaluation de la généralisation sur un ensemble de test chronologique.
-    """
 
-    # 0. VARIATIONS (stationnarisation)
+    # 0. Je travaille volontairement sur les variations car HJM s'interesse à elle
     data_diff = calculer_variations(data_levels)
 
     
-    # 1. SÉPARATION DES DONNÉES (Chronologique)
+    # 1. Split Chronologique
     n = len(data_diff)
     train_size = int(n * (1 - test_size))
     
@@ -274,7 +287,7 @@ def analyser():
                 Colonnes : Maturités (ex: '1Y', '2Y', '10Y'...)
     .
     """
-    print("--- Démarrage de l'analyse Actuarielle ---")
+    print("--- C'est parti pour l'analyse! ---")
     
     # 1. ----------Preparation des donnees--------------------------------------------
 
@@ -407,16 +420,11 @@ def analyser():
         plt.grid(True)
         plt.show()
 
-        print("\n--- Analyse terminée ---")
+        print("\n--- Fin ---")
 
     except Exception as e:
         print(f"\n[HJM - Autoencoder] Erreur : {e}")
     
-
-   
-    
-
-
 
 # =============================================================================
 # 7. BLOC D'EXÉCUTION (MAIN)
@@ -425,8 +433,6 @@ def analyser():
 if __name__ == "__main__":
 
     # Ce bloc permet d'exécuter le script directement comme demandé.
-
     
-
-    analyser()
+     analyser()
             
